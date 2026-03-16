@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Road Delivery Game</title>
+<script src="https://cdn.jsdelivr.net/npm/phaser@3/dist/phaser.js"></script>
+</head>
+<body>
+
+<script>
+
+let car, cursors;
+let score, scoreText, orderText, levelText;
+let ordersCollected, gameOver=false, level=1;
+let orders, bottles, trafficCars, cones, humans;
+let house;
+let drifting=false, wobble=0, grassTimer=0;
+let restartLevel=1;
+
+let gameStarted=false;
+
+const config={
+    type: Phaser.AUTO,
+    width: 1000,
+    height: 700,
+    backgroundColor: '#2f2f2f',
+    physics: { default:'arcade', arcade:{ debug:false } },
+    scene: { preload, create, update }
+};
+
+new Phaser.Game(config);
+
+/* ---------- PRELOAD ---------- */
+function preload() {
+    this.load.image('car','https://labs.phaser.io/assets/sprites/car90.png');
+}
+
+/* ---------- CREATE ---------- */
+function create() {
+
+    drawRoad(this);
+
+    /* INSTRUCTION SCREEN */
+
+    this.add.rectangle(500,350,800,500,0x000000,0.8);
+
+    this.add.text(
+        500,
+        230,
+        "ROAD DELIVERY",
+        {fontSize:"40px",fill:"#ffffff"}
+    ).setOrigin(0.5);
+
+    this.add.text(
+        500,
+        320,
+        "Collect the doordash orders and deliver them safely to the house.\n\nDon't fall for distractions, drive safely,\nand dont loose your points.",
+        {fontSize:"22px",fill:"#ffffff",align:"center"}
+    ).setOrigin(0.5);
+
+    let startButton=this.add.rectangle(500,430,220,60,0x00aa00)
+        .setInteractive()
+        .on('pointerdown',()=>{
+            startGame.call(this);
+        });
+
+    this.add.text(500,430,"START GAME",{fontSize:"22px",fill:"#fff"}).setOrigin(0.5);
+}
+
+/* ---------- START GAME ---------- */
+function startGame(){
+
+    gameStarted=true;
+
+    score=30;
+    ordersCollected=0;
+    gameOver=false;
+    level=restartLevel;
+
+    this.children.removeAll();
+
+    drawRoad(this);
+
+    this.physics.world.setBounds(0,0,1000,700);
+
+    car=this.physics.add.sprite(500,600,'car');
+    car.setCollideWorldBounds(true);
+
+    cursors=this.input.keyboard.createCursorKeys();
+
+    orders=this.physics.add.group();
+    bottles=this.physics.add.group();
+    trafficCars=this.physics.add.group();
+    cones=this.physics.add.group();
+    humans=this.physics.add.group();
+
+    spawnOrders(this);
+    spawnBottles(this);
+    spawnTraffic(this);
+
+    if(level>=2) spawnCones(this);
+    if(level>=3) spawnHumans(this);
+
+    this.physics.add.overlap(car,orders,collectOrder,null,this);
+    this.physics.add.overlap(car,bottles,hitBottle,null,this);
+    this.physics.add.overlap(car,trafficCars,hitTraffic,null,this);
+    this.physics.add.overlap(car,cones,hitCone,null,this);
+    this.physics.add.overlap(car,humans,hitHuman,null,this);
+
+    scoreText=this.add.text(20,20,"Score: "+score,{fontSize:"22px",fill:"#fff"});
+    orderText=this.add.text(20,50,"Orders: 0/5",{fontSize:"22px",fill:"#fff"});
+    levelText=this.add.text(20,80,"Level: "+level,{fontSize:"22px",fill:"#fff"});
+
+    this.time.addEvent({
+        delay:2000,
+        loop:true,
+        callback:changeDirections,
+        callbackScope:this
+    });
+}
+
+/* ---------- UPDATE ---------- */
+function update(time, delta) {
+
+    if(!gameStarted) return;
+    if(gameOver) return;
+
+    let moveSpeed=drifting?300:150;
+    let turnSpeed=drifting?350:150;
+
+    if(!drifting) car.setVelocity(0);
+    car.setAngularVelocity(0);
+
+    if(cursors.left.isDown) car.setAngularVelocity(-turnSpeed);
+    else if(cursors.right.isDown) car.setAngularVelocity(turnSpeed);
+
+    if(cursors.up.isDown){
+        this.physics.velocityFromRotation(car.rotation, moveSpeed, car.body.velocity);
+    }
+
+    if(cursors.down.isDown){
+        this.physics.velocityFromRotation(car.rotation, -moveSpeed/1.5, car.body.velocity);
+    }
+
+    if(drifting) car.rotation += Phaser.Math.FloatBetween(-wobble, wobble);
+
+    if(car.x<300||car.x>700){
+        grassTimer+=delta;
+        if(grassTimer>=1000){
+            adjustScore(this,-1);
+            grassTimer=0;
+        }
+    } else grassTimer=0;
+
+    trafficCars.children.iterate(t=>{
+        if(!t) return;
+        if(t.x<300) t.x=300;
+        if(t.x>700) t.x=700;
+        if(t.y>650) t.y=-50;
+    });
+
+    function confine(group){
+        group.children.iterate(o=>{
+            if(!o) return;
+
+            if(o.x<320){
+                o.x=320;
+                o.body.velocity.x=Math.abs(o.body.velocity.x);
+            }
+
+            if(o.x>680){
+                o.x=680;
+                o.body.velocity.x=-Math.abs(o.body.velocity.x);
+            }
+
+            if(o.y<50){
+                o.y=50;
+                o.body.velocity.y=Math.abs(o.body.velocity.y);
+            }
+
+            if(o.y>650){
+                o.y=650;
+                o.body.velocity.y=-Math.abs(o.body.velocity.y);
+            }
+        });
+    }
+
+    confine(orders);
+    confine(humans);
+    confine(bottles);
+}
+
+/* ---------- ROAD ---------- */
+function drawRoad(scene){
+    scene.add.rectangle(500,350,600,700,0x444444);
+    scene.add.rectangle(100,350,200,700,0x2e8b57);
+    scene.add.rectangle(900,350,200,700,0x2e8b57);
+
+    for(let y=0;y<700;y+=60)
+        scene.add.rectangle(500,y,8,30,0xffffff);
+}
+
+/* ---------- SPAWN OBJECTS ---------- */
+
+function spawnOrders(scene){
+    orders.clear(true,true);
+
+    for(let i=0;i<5;i++){
+        let order=scene.add.text(
+            Phaser.Math.Between(340,660),
+            Phaser.Math.Between(100,600),
+            "🛍️",
+            {fontSize:"40px"}
+        );
+
+        scene.physics.add.existing(order);
+
+        order.body.setVelocity(
+            Phaser.Math.Between(-80,80),
+            Phaser.Math.Between(-80,80)
+        );
+
+        orders.add(order);
+    }
+}
+
+function spawnBottles(scene){
+
+    for(let i=0;i<4;i++){
+
+        let bottle=scene.add.text(
+            Phaser.Math.Between(340,660),
+            Phaser.Math.Between(100,600),
+            "🍺",
+            {fontSize:"40px"}
+        );
+
+        scene.physics.add.existing(bottle);
+
+        bottle.body.setVelocity(
+            Phaser.Math.Between(-50,50),
+            Phaser.Math.Between(-50,50)
+        );
+
+        bottles.add(bottle);
+    }
+}
+
+function spawnTraffic(scene){
+
+    const lanes=[380,460,540,620];
+
+    for(let i=0;i<4;i++){
+
+        let t=scene.physics.add.sprite(
+            lanes[i],
+            Phaser.Math.Between(-600,-50),
+            'car'
+        );
+
+        t.setAngle(90);
+        t.setTint(0xff0000);
+        t.setVelocityY(Phaser.Math.Between(140,200));
+
+        trafficCars.add(t);
+    }
+}
+
+function spawnCones(scene){
+
+    for(let i=0;i<5;i++){
+
+        let cone=scene.add.text(
+            Phaser.Math.Between(340,660),
+            Phaser.Math.Between(100,600),
+            "🚧",
+            {fontSize:"40px"}
+        );
+
+        scene.physics.add.existing(cone);
+
+        cones.add(cone);
+    }
+}
+
+function spawnHumans(scene){
+
+    for(let i=0;i<4;i++){
+
+        let human=scene.add.text(
+            Phaser.Math.Between(340,660),
+            Phaser.Math.Between(100,600),
+            "🧍",
+            {fontSize:"40px"}
+        );
+
+        scene.physics.add.existing(human);
+
+        human.body.setVelocity(
+            Phaser.Math.Between(-60,60),
+            Phaser.Math.Between(-60,60)
+        );
+
+        humans.add(human);
+    }
+}
+
+/* ---------- RANDOM MOVEMENT ---------- */
+
+function changeDirections(){
+
+    orders.children.iterate(order=>{
+        if(!order) return;
+
+        order.body.setVelocity(
+            Phaser.Math.Between(-100,100),
+            Phaser.Math.Between(-100,100)
+        );
+    });
+
+    if(level>=3){
+
+        humans.children.iterate(human=>{
+            if(!human) return;
+
+            human.body.setVelocity(
+                Phaser.Math.Between(-80,80),
+                Phaser.Math.Between(-80,80)
+            );
+        });
+    }
+}
+
+/* ---------- GAME EVENTS ---------- */
+
+function collectOrder(car,order){
+
+    order.destroy();
+
+    ordersCollected++;
+
+    orderText.setText("Orders: "+ordersCollected+"/5");
+
+    if(ordersCollected===5)
+        spawnHouse(this);
+}
+
+function hitBottle(car,bottle){
+    bottle.destroy();
+    adjustScore(this,-5);
+    startDrift(this);
+}
+
+function hitCone(car,cone){
+    cone.destroy();
+    adjustScore(this,-5);
+}
+
+function hitHuman(car,human){
+    score=0;
+    scoreText.setText("Score: 0");
+    restartLevel=3;
+    endGame(this,"YOU HIT A PERSON");
+}
+
+function hitTraffic(car,traffic){
+    restartLevel=1;
+    endGame(this,"YOU LOST");
+}
+
+/* ---------- DRIFT ---------- */
+
+function startDrift(scene){
+
+    drifting=true;
+    wobble=0.04;
+
+    car.setDrag(2);
+
+    scene.time.delayedCall(5000,()=>{
+        drifting=false;
+        wobble=0;
+        car.setDrag(0);
+    });
+}
+
+/* ---------- HOUSE ---------- */
+
+function spawnHouse(scene){
+
+    if(level===3)
+        house=scene.add.text(500,100,"🏠",{fontSize:"60px"}).setOrigin(0.5);
+    else
+        house=scene.add.rectangle(500,100,40,40,0xff00ff);
+
+    scene.physics.add.existing(house);
+
+    scene.physics.add.overlap(car,house,()=>{
+
+        if(level===3){
+            restartLevel=1;
+            endGame(scene,"YOU WIN!");
+        }
+        else
+            nextLevel(scene);
+
+    }, null, scene);
+}
+
+/* ---------- NEXT LEVEL ---------- */
+
+function nextLevel(scene){
+
+    house.destroy();
+
+    ordersCollected=0;
+
+    level++;
+
+    orderText.setText("Orders: 0/5");
+
+    levelText.setText("Level: "+level);
+
+    spawnOrders(scene);
+
+    if(level==2) spawnCones(scene);
+
+    if(level==3) spawnHumans(scene);
+
+    car.setPosition(500,600);
+}
+
+/* ---------- SCORE ---------- */
+
+function adjustScore(scene,amount){
+
+    score+=amount;
+
+    if(score<=0){
+        score=0;
+        scoreText.setText("Score: 0");
+        endGame(scene,"YOU LOST");
+        return;
+    }
+
+    scoreText.setText("Score: "+score);
+}
+
+/* ---------- END GAME ---------- */
+
+function endGame(scene,message){
+
+    if(gameOver) return;
+
+    gameOver=true;
+
+    car.setVelocity(0);
+    car.setAngularVelocity(0);
+
+    scene.add.rectangle(500,350,400,200,0x000000,0.8);
+
+    scene.add.text(
+        500,
+        310,
+        message,
+        {fontSize:"32px",fill:"#fff"}
+    ).setOrigin(0.5);
+
+    let button=scene.add.rectangle(
+        500,
+        380,
+        200,
+        50,
+        0x0088ff
+    )
+    .setInteractive()
+    .on('pointerdown',()=>{
+        scene.scene.restart();
+    });
+
+    scene.add.text(
+        500,
+        380,
+        "Restart",
+        {fontSize:"20px",fill:"#fff"}
+    ).setOrigin(0.5);
+}
+
+</script>
+
+</body>
+</html>
